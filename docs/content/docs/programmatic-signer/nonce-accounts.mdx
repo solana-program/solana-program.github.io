@@ -26,7 +26,7 @@ Pass `--nonce-authority` instead of `--cold-authority` to store any address as g
 </Tab>
 <Tab value="TypeScript">
 
-Coming soon 🚧
+Send `CreateAccount` and `InitializeNonce` together, as in [Basic usage](/docs/programmatic-signer/usage#create-a-nonce-account).
 
 </Tab>
 </Tabs>
@@ -145,7 +145,68 @@ Submit A the same way, then B. After both land, `nonce show` prints the next non
 </Tab>
 <Tab value="TypeScript">
 
-Coming soon 🚧
+This continues from [Basic usage](/docs/programmatic-signer/usage) and reuses its client and helpers. `nextNonce` computes the value a message leaves behind.
+
+```ts
+import {
+  getAddressDecoder,
+  getAddressEncoder,
+  getBytesEncoder,
+  getTupleEncoder,
+  getUtf8Encoder,
+  type ReadonlyUint8Array,
+} from '@solana/kit';
+
+async function sha256(bytes: ReadonlyUint8Array) {
+  return new Uint8Array(
+    await crypto.subtle.digest('SHA-256', new Uint8Array(bytes)),
+  );
+}
+
+async function nextNonce(message: Message) {
+  const commitment = await sha256(
+    getCompiledTransactionMessageEncoder().encode(message),
+  );
+  const input = getTupleEncoder([
+    getUtf8Encoder(),
+    getAddressEncoder(),
+    getAddressEncoder(),
+    getAddressEncoder(),
+    getBytesEncoder(),
+  ]).encode([
+    'spl-programmatic-signer::nonce::execute::v1',
+    PROGRAMMATIC_SIGNER_PROGRAM_ADDRESS,
+    nonceAccount.address,
+    address(message.lifetimeToken),
+    commitment,
+  ]);
+  return getAddressDecoder().decode(await sha256(input));
+}
+
+const transfer = (amount: bigint) =>
+  client.system.instructions.transferSol({
+    source: pdaSigner,
+    destination: recipient,
+    amount,
+  });
+
+const current = await client.programmaticSigner.accounts.nonce.fetch(
+  nonceAccount.address,
+);
+const messageA = buildMessage(current.data.nonce, [transfer(1_000_000n)]);
+const messageB = buildMessage(await nextNonce(messageA), [
+  transfer(2_000_000n),
+]);
+const executeA = await authorize(messageA);
+const executeB = await authorize(messageB);
+```
+
+Send A, then B. Sending B first fails.
+
+```ts
+await executeA.sendTransaction();
+await executeB.sendTransaction();
+```
 
 </Tab>
 </Tabs>
@@ -184,7 +245,25 @@ If the signing authority can't run the CLI, pass its address instead. `nonce adv
 </Tab>
 <Tab value="TypeScript">
 
-Coming soon 🚧
+Here `pending` is the message to cancel. Authorize a message that expects the same nonce and has no instructions of its own. The random salt goes in as an extra read-only account.
+
+```ts
+const salt = (await generateKeyPairSigner()).address;
+const consumeOnly = buildMessage(pending.lifetimeToken, []);
+const cancellation = {
+  ...consumeOnly,
+  header: {
+    ...consumeOnly.header,
+    numReadonlyNonSignerAccounts:
+      consumeOnly.header.numReadonlyNonSignerAccounts + 1,
+  },
+  numStaticAccounts: consumeOnly.numStaticAccounts + 1,
+  staticAccounts: [...consumeOnly.staticAccounts, salt],
+};
+
+const cancel = await authorize(cancellation);
+await cancel.sendTransaction();
+```
 
 </Tab>
 </Tabs>
@@ -231,7 +310,23 @@ To withdraw part of the balance, pass an amount instead of `ALL`.
 </Tab>
 <Tab value="TypeScript">
 
-Coming soon 🚧
+`closeNonce` sends the full balance to the destination and closes the account. Use `withdrawNonce` to withdraw part of it.
+
+```ts
+const latest = await client.programmaticSigner.accounts.nonce.fetch(
+  nonceAccount.address,
+);
+const close = await authorize(
+  buildMessage(latest.data.nonce, [
+    client.programmaticSigner.instructions.closeNonce({
+      authority: pdaSigner,
+      nonceAccount: nonceAccount.address,
+      destination: client.payer.address,
+    }),
+  ]),
+);
+await close.sendTransaction();
+```
 
 </Tab>
 </Tabs>

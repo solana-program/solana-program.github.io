@@ -27,7 +27,53 @@ spl-programmatic-signer --help
 </Tab>
 <Tab value="TypeScript">
 
-Coming soon 🚧
+Install the [client](https://www.npmjs.com/package/@solana-program/programmatic-signer) with [Kit](https://github.com/anza-xyz/kit), two Kit plugins, and the System program client.
+
+```sh
+npm install @solana-program/programmatic-signer @solana-program/system \
+  @solana/kit @solana/kit-plugin-rpc @solana/kit-plugin-signer
+```
+
+The snippets on this page form one script, with keys that exist only while it runs. Start with the imports and a client. The client generates a relayer key as its `payer`, which signs and pays for every transaction it sends.
+
+```ts
+import {
+  address,
+  appendTransactionMessageInstructions,
+  blockhash,
+  compileTransactionMessage,
+  createClient,
+  createNoopSigner,
+  createTransactionMessage,
+  estimateResourceLimitsFactory,
+  generateKeyPairSigner,
+  getCompiledTransactionMessageEncoder,
+  pipe,
+  setTransactionMessageFeePayer,
+  setTransactionMessageLifetimeUsingBlockhash,
+  signBytes,
+  type Instruction,
+} from '@solana/kit';
+import { solanaDevnetRpc } from '@solana/kit-plugin-rpc';
+import { generatedPayer } from '@solana/kit-plugin-signer';
+import {
+  ED25519_VERIFIER_PROGRAM_ADDRESS,
+  NONCE_DISCRIMINATOR,
+  PROGRAMMATIC_SIGNER_PROGRAM_ADDRESS,
+  ed25519AuthoritySignature,
+  findProgrammaticSignerPda,
+  getNonceSize,
+  programmaticSignerProgram,
+  type ExecuteInput,
+} from '@solana-program/programmatic-signer';
+import { systemProgram } from '@solana-program/system';
+
+const client = await createClient()
+  .use(generatedPayer())
+  .use(solanaDevnetRpc())
+  .use(systemProgram())
+  .use(programmaticSignerProgram());
+```
 
 </Tab>
 </Tabs>
@@ -49,7 +95,13 @@ solana-keygen pubkey relayer.json
 </Tab>
 <Tab value="TypeScript">
 
-Coming soon 🚧
+Print the relayer's address. The script waits while you fund it from the faucet.
+
+```ts
+console.log('Fund this address, then press Enter:', client.payer.address);
+await new Promise((resolve) => process.stdin.once('data', resolve));
+process.stdin.unref();
+```
 
 </Tab>
 </Tabs>
@@ -79,7 +131,19 @@ solana transfer "$PDA" 0.01 \
 </Tab>
 <Tab value="TypeScript">
 
-Coming soon 🚧
+Create the authority, derive its PDA, and fund the PDA. The example action on this page transfers 0.001 SOL from it.
+
+```ts
+const authority = await generateKeyPairSigner();
+const [pda] = await findProgrammaticSignerPda({
+  verifier: ED25519_VERIFIER_PROGRAM_ADDRESS,
+  authority: authority.address,
+});
+
+await client.system.instructions
+  .transferSol({ source: client.payer, destination: pda, amount: 10_000_000n })
+  .sendTransaction();
+```
 
 </Tab>
 </Tabs>
@@ -108,7 +172,23 @@ NONCE_ACCOUNT=<Nonce account from the output>
 </Tab>
 <Tab value="TypeScript">
 
-Coming soon 🚧
+```ts
+const nonceAccount = await generateKeyPairSigner();
+const space = getNonceSize();
+
+await client.sendTransaction([
+  client.system.instructions.createAccount({
+    newAccount: nonceAccount,
+    lamports: await client.getMinimumBalance(space),
+    space,
+    programAddress: PROGRAMMATIC_SIGNER_PROGRAM_ADDRESS,
+  }),
+  client.programmaticSigner.instructions.initializeNonce({
+    nonceAccount: nonceAccount.address,
+    authority: pda,
+  }),
+]);
+```
 
 </Tab>
 </Tabs>
@@ -133,7 +213,22 @@ NONCE_VALUE=<Nonce from the output>
 </Tab>
 <Tab value="TypeScript">
 
-Coming soon 🚧
+`fetch` decodes the account without validating it, so check it yourself.
+
+```ts
+const nonce = await client.programmaticSigner.accounts.nonce.fetch(
+  nonceAccount.address,
+);
+if (
+  nonce.programAddress !== PROGRAMMATIC_SIGNER_PROGRAM_ADDRESS ||
+  nonce.space !== BigInt(space) ||
+  nonce.data.discriminator !== NONCE_DISCRIMINATOR ||
+  nonce.data.authority !== pda
+) {
+  throw new Error('Unexpected nonce account');
+}
+const nonceValue = nonce.data.nonce;
+```
 
 </Tab>
 </Tabs>
@@ -167,7 +262,39 @@ MESSAGE=<Transaction Message from the output>
 </Tab>
 <Tab value="TypeScript">
 
-Coming soon 🚧
+`buildMessage` starts with `ConsumeNonce`, the instruction that ties the message to the nonce account. The nonce value goes in the blockhash field. The authority takes the fee payer slot so that it becomes a required signer, but it pays nothing.
+
+```ts
+const pdaSigner = createNoopSigner(pda);
+
+function buildMessage(nonceValue: string, instructions: Instruction[]) {
+  const consumeNonce = client.programmaticSigner.instructions.consumeNonce({
+    authority: pdaSigner,
+    nonceAccount: nonceAccount.address,
+  });
+  const lifetime = {
+    blockhash: blockhash(nonceValue),
+    lastValidBlockHeight: 0n,
+  };
+  return pipe(
+    createTransactionMessage({ version: 1 }),
+    (m) => setTransactionMessageFeePayer(authority.address, m),
+    (m) => setTransactionMessageLifetimeUsingBlockhash(lifetime, m),
+    (m) =>
+      appendTransactionMessageInstructions([consumeNonce, ...instructions], m),
+    (m) => compileTransactionMessage(m),
+  );
+}
+
+const recipient = (await generateKeyPairSigner()).address;
+const message = buildMessage(nonceValue, [
+  client.system.instructions.transferSol({
+    source: pdaSigner,
+    destination: recipient,
+    amount: 1_000_000n,
+  }),
+]);
+```
 
 </Tab>
 </Tabs>
@@ -209,7 +336,48 @@ Authority changes:
 </Tab>
 <Tab value="TypeScript">
 
-Coming soon 🚧
+`buildExecute` turns the message into the `Execute` instruction that the relay carries.
+
+```ts
+type Message = ReturnType<typeof buildMessage>;
+type Approval = Pick<ExecuteInput, 'signatures' | 'relaySigners'>;
+
+function buildExecute(message: Message, approval: Approval) {
+  return client.programmaticSigner.instructions.execute({
+    ...approval,
+    header: {
+      numRequiredSignatures: message.header.numSignerAccounts,
+      numReadonlySignedAccounts: message.header.numReadonlySignerAccounts,
+      numReadonlyUnsignedAccounts: message.header.numReadonlyNonSignerAccounts,
+    },
+    expectedNonce: address(message.lifetimeToken),
+    accountKeys: message.staticAccounts,
+    instructions: message.instructionHeaders.map(
+      ({ programAccountIndex }, i) => ({
+        programIdIndex: programAccountIndex,
+        accounts: message.instructionPayloads[i].instructionAccountIndices,
+        data: message.instructionPayloads[i].instructionData,
+      }),
+    ),
+    verifiers: [ED25519_VERIFIER_PROGRAM_ADDRESS],
+  });
+}
+```
+
+To simulate before anyone signs, mark every signer as a relay signer. Kit estimates the compute units by simulating without checking signatures, and throws if the action fails.
+
+```ts
+const relaySigners = [...Array(message.header.numSignerAccounts).keys()];
+const unsigned = buildExecute(message, { signatures: [], relaySigners });
+
+const estimateResourceLimits = estimateResourceLimitsFactory({
+  rpc: client.rpc,
+});
+const { computeUnitLimit } = await estimateResourceLimits(
+  await unsigned.planTransaction(),
+);
+console.log(`Simulation succeeded (${computeUnitLimit} compute units)`);
+```
 
 </Tab>
 </Tabs>
@@ -301,7 +469,25 @@ Pass this output to the relayer.
 </Tab>
 <Tab value="TypeScript">
 
-Coming soon 🚧
+`buildMessage` already produced the execution message, so `authorize` only serializes and signs it. It makes no RPC calls. Review the instructions before you call it.
+
+```ts
+async function authorize(message: Message) {
+  const executionMessage =
+    getCompiledTransactionMessageEncoder().encode(message);
+  const signature = await signBytes(
+    authority.keyPair.privateKey,
+    executionMessage,
+  );
+  const authorityIndex = message.staticAccounts.indexOf(authority.address);
+  return buildExecute(message, {
+    signatures: [ed25519AuthoritySignature(authorityIndex, signature)],
+    relaySigners: [],
+  });
+}
+
+const execute = await authorize(message);
+```
 
 </Tab>
 </Tabs>
@@ -359,18 +545,34 @@ spl-programmatic-signer transaction submit \
 </Tab>
 <Tab value="TypeScript">
 
-Coming soon 🚧
+```ts
+await execute.sendTransaction();
+```
 
 </Tab>
 </Tabs>
 
 ## Check the result
 
+<Tabs groupId="programmatic-signer-client" items={["CLI", "TypeScript"]} persist defaultIndex={0}>
+<Tab value="CLI">
+
 ```sh
 solana balance "$RECIPIENT"
 solana balance "$PDA"
 spl-programmatic-signer nonce show "$NONCE_ACCOUNT"
 ```
+
+</Tab>
+<Tab value="TypeScript">
+
+```ts
+const { value: received } = await client.rpc.getBalance(recipient).send();
+console.log(received); // 1000000n
+```
+
+</Tab>
+</Tabs>
 
 The recipient holds 0.001 SOL, the PDA holds 0.009 SOL, and the nonce account now holds the next nonce value printed when signing. Submitting the same authorization again fails because the nonce it expects is gone.
 
