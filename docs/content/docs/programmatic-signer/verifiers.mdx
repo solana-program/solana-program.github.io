@@ -30,7 +30,7 @@ Instead, the verifier stores the key in an identity account whose address is der
 
 The authority signs the same execution message bytes as an Ed25519 authority. It must use pure ML-DSA with the context string `spl-programmatic-signer`. Any other signature is rejected.
 
-The signature takes up more than half of a 4,096-byte v1 transaction, so only one fits and there is less room for instructions. The design may still change before it is deployed.
+Each signature takes up 2,420 bytes of the transaction, which limits how many fit and leaves less room for instructions. The design may still change before it is deployed.
 
 ## Write your own
 
