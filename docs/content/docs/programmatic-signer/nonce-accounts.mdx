@@ -1,16 +1,16 @@
 ---
 title: Nonce accounts
-description: Create, read, advance, and close Nonce program accounts.
+description: Create, read, advance, and close nonce accounts.
 ---
 
 import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 import { NonceAdvanceDiagram } from '@/components/programmatic-signer/nonce-advance';
 
-A Nonce program account stores a hash that advances each time an authorized action succeeds. It also records the authority allowed to advance it and the slot it was initialized in. An authority can hold as many nonce accounts as it needs. Each one advances independently of the others.
+A nonce account stores a hash that advances each time an authorized action succeeds. It also records the authority allowed to advance it and the slot it was initialized in. An authority can hold as many nonce accounts as it needs. Each one advances independently of the others. These are not related to the System program's durable nonces.
 
 ## Create a nonce account
 
-Create the account and initialize it in the same transaction with the programmatic signer PDA as its authority. `Initialize` needs no signature, so an account left uninitialized could be claimed by someone else. It sets the first nonce from the most recent slot hash. The authority can never change after that.
+Create the account and initialize it in the same transaction with the programmatic signer PDA as its authority. `InitializeNonce` needs no signature, so an account left uninitialized could be claimed by someone else. It sets the first nonce from the most recent slot hash. The authority can never change after that.
 
 <Tabs groupId="programmatic-signer-client" items={["CLI", "TypeScript"]} persist defaultIndex={0}>
 <Tab value="CLI">
@@ -33,19 +33,20 @@ Coming soon 🚧
 
 ## Account layout
 
-Fetch the account, check that the Nonce program owns it and that it holds exactly 72 bytes, then read the three fields.
+Fetch the account, check that the Programmatic Signer program owns it, that it holds exactly 73 bytes, and that the first byte is `1`, then read the other fields.
 
 | Byte range | Field               | Type      |
 | ---------- | ------------------- | --------- |
-| `0..32`    | Current nonce value | `Hash`    |
-| `32..64`   | Authority           | `Address` |
-| `64..72`   | Initialization slot | `u64`     |
+| `0`        | Discriminator, `1`  | `u8`      |
+| `1..33`    | Current nonce value | `Hash`    |
+| `33..65`   | Authority           | `Address` |
+| `65..73`   | Initialization slot | `u64`     |
 
 ## How the nonce advances
 
 <NonceAdvanceDiagram />
 
-Executor advances the nonce before running any application instruction, so nothing inside the message can consume the same nonce twice. `Advance` needs signer privilege from the nonce authority. When that authority is a programmatic signer PDA, Ed25519 Signer grants it after verifying the authority's signature. The Nonce program never interprets that hash. Executor is what ties it to the message it runs. [Execution source](https://github.com/solana-program/ed25519-programmatic-signer/blob/825ab23b00c9c014b4a0de96e4cb4e5e2e12def4/executor/program/src/execute.rs).
+`Execute` advances the nonce before running any application instruction, so nothing inside the message can consume the same nonce twice. The nonce authority must approve every execution message that uses its account. No other instruction advances a nonce. [Execution source](https://github.com/solana-program/programmatic-signer/blob/b270c1136d299241bd6f6ebb90b0bbfc0f0f7a30/program/src/processor/execute.rs).
 
 ## Nonce derivation
 
@@ -53,31 +54,27 @@ Every nonce is a SHA-256 hash. Including the program ID and account address ties
 
 ### First nonce
 
-`Initialize` derives the first nonce from the most recent slot hash.
+`InitializeNonce` derives the first nonce from the most recent slot hash.
 
 ```text
-first nonce = SHA-256("spl-nonce::init::v1" + Nonce program ID + nonce account + slot hash)
+first nonce = SHA-256("spl-programmatic-signer::nonce::init::v1" + Programmatic Signer program ID
+                     + nonce account + slot hash)
 ```
 
 ### Next nonce
 
-Each `Advance` replaces the current nonce with a value derived from it.
+Each `Execute` replaces the current nonce with a value derived from it.
 
 ```text
 commitment = SHA-256(serialized execution message)
-next nonce = SHA-256("spl-nonce::step::v1" + Nonce program ID + nonce account + current nonce
-                     + transition signer + commitment)
+next nonce = SHA-256("spl-programmatic-signer::nonce::execute::v1" + Programmatic Signer program ID
+                     + nonce account + current nonce + commitment)
 ```
 
-The transition signer is a PDA the Message Executor derives at `EjCSGNbrrM7YJBwR9iqnrb87L1TYHfUtZ5L4gwQjWLFg`. The executor signs every `Advance` with it. This prevents the nonce authority from skipping an approved action and still reaching the nonce expected by the next authorization in the chain.
-
-| Input             | Ties the next nonce to                                      |
-| ----------------- | ----------------------------------------------------------- |
-| Current nonce     | The step before it, so steps run in order                   |
-| Transition signer | The executor that advanced it                               |
-| Commitment        | The exact execution message that consumed the current nonce |
-
-The Nonce program accepts any account that signs as the transition signer. A nonce authority that calls `Advance` directly with its own signer reaches a different next nonce. Any chain signed in advance then stops working.
+| Input         | Ties the next nonce to                                      |
+| ------------- | ----------------------------------------------------------- |
+| Current nonce | The step before it, so steps run in order                   |
+| Commitment    | The exact execution message that consumed the current nonce |
 
 These inputs are all known ahead of time, so anyone who knows the planned messages can compute future values. That gives ordering and replay protection. The values themselves are public and never meant to be secret. That is what makes [chains](#chain-actions-in-order) possible.
 
@@ -96,11 +93,11 @@ This works because each nonce depends on the one before it and on the exact exec
 <Tabs groupId="programmatic-signer-client" items={["CLI", "TypeScript"]} persist defaultIndex={0}>
 <Tab value="CLI">
 
-Build both execution messages as in [Basic usage](/docs/programmatic-signer/usage#build-the-execution-message). Save the base64 messages as `MESSAGE_A` and `MESSAGE_B`. `transaction sign` fills in each expected nonce.
+Build both messages as in [Basic usage](/docs/programmatic-signer/usage#build-the-message). Save the base64 messages as `MESSAGE_A` and `MESSAGE_B`. `transaction sign` fills in each expected nonce.
 
 ```sh
 spl-programmatic-signer transaction sign \
-  --execution-message "$MESSAGE_A" \
+  --message "$MESSAGE_A" \
   --strip-transaction-config \
   --nonce-account "$NONCE_ACCOUNT" \
   --nonce-hash "$NONCE_VALUE" \
@@ -109,19 +106,19 @@ spl-programmatic-signer transaction sign \
   --signer authority.json
 ```
 
-Keep A's authorization message and signature, and the next nonce value it leaves behind.
+Keep A's execution message and signature, and the next nonce value it leaves behind.
 
 ```sh
-AUTHORIZATION_MESSAGE_A=<Authorization message from the output>
+EXECUTION_MESSAGE_A=<Execution message from the output>
 SIGNATURE_A=<Signature from the output>
 NEXT_NONCE=<Next nonce value from the output>
 ```
 
-Sign B against that next nonce. This works offline, since the value is computed. Keep B's authorization message and signature the same way.
+Sign B against that next nonce. This works offline, since the value is computed. Keep B's execution message and signature the same way.
 
 ```sh
 spl-programmatic-signer transaction sign \
-  --execution-message "$MESSAGE_B" \
+  --message "$MESSAGE_B" \
   --strip-transaction-config \
   --nonce-account "$NONCE_ACCOUNT" \
   --nonce-hash "$NEXT_NONCE" \
@@ -134,13 +131,13 @@ Submitting B before A fails, because the nonce account does not hold B's expecte
 
 ```sh
 spl-programmatic-signer transaction submit \
-  --authorization-message "$AUTHORIZATION_MESSAGE_B" \
-  --signer "$AUTHORITY=$SIGNATURE_B" \
+  --execution-message "$EXECUTION_MESSAGE_B" \
+  --signature "$AUTHORITY=$SIGNATURE_B" \
   --fee-payer relayer.json
 ```
 
 ```text
-Error: authorization message uses nonce value ETG5s3Cy6Gk3FN9zmaxC9KzU8h5trVHPBdkrq4WyEsBG, but nonce account DdUc3xdvrXGmc6bjSbpE1zgaqDA4TCEWCrqcSPz26CoD currently has 7nA2WQuAJAHsoMKx4L5NgqcpMzrTa7W3trdWif6yJWpb
+Error: execution message uses nonce value ETG5s3Cy6Gk3FN9zmaxC9KzU8h5trVHPBdkrq4WyEsBG, but nonce account DdUc3xdvrXGmc6bjSbpE1zgaqDA4TCEWCrqcSPz26CoD currently has 7nA2WQuAJAHsoMKx4L5NgqcpMzrTa7W3trdWif6yJWpb
 ```
 
 Submit A the same way, then B. After both land, `nonce show` prints the next nonce value that signing B reported.
@@ -160,7 +157,9 @@ A chain runs strictly in order. If A fails, the nonce does not move, so A can be
 
 ## Cancel an authorization
 
-A signature cannot be recalled. To cancel an authorization that expects nonce `N`, get any other action that consumes `N` to land first. A keypair nonce authority can sign a plain `Advance` transaction. A programmatic signer PDA needs an approved execution message with no instructions, which advances the nonce and does nothing else.
+A signature cannot be recalled. To cancel an authorization that expects nonce `N`, get any other action that consumes `N` to land first. Only the nonce authority can approve one. `nonce advance` does this with an execution message that advances the nonce and does nothing else.
+
+**`nonce advance` consumes whatever nonce the account holds when it runs.** Run `nonce show` first to check that it still holds `N`. If the original action has already landed, you would cancel the next one instead.
 
 <Tabs groupId="programmatic-signer-client" items={["CLI", "TypeScript"]} persist defaultIndex={0}>
 <Tab value="CLI">
@@ -180,7 +179,7 @@ Nonce: DSwoLZkhbWt3SMoU4AZW42rHjbwPBWBKG3cbvp9wdo4h
 
 `--nonce-authority` is the keypair that controls the nonce account. When the nonce authority is a programmatic signer PDA, as in this guide, pass the signing authority's keypair. This cancels every authorization built against the previous value and every chained step after it.
 
-If the signing authority can't run the CLI, pass its address instead. `nonce advance` then prints an unsigned authorization message to [sign outside the CLI](/docs/programmatic-signer/signing#sign-outside-the-cli) and submit. `nonce withdraw` works the same way.
+If the signing authority can't run the CLI, pass its address instead. `nonce advance` then prints an unsigned execution message to [sign outside the CLI](/docs/programmatic-signer/signing#sign-outside-the-cli) and submit. `nonce withdraw` works the same way.
 
 </Tab>
 <Tab value="TypeScript">
@@ -194,7 +193,7 @@ The cancellation and the original authorization compete for the same nonce. Whic
 
 ## Failure and retry
 
-A failed relay transaction rolls back the nonce advance, so the authorization stays valid. Submit it again or cancel it with `nonce advance`. Retrying after a timeout is safe, since an authorization that already landed fails on resubmission.
+A failed relay transaction rolls back the nonce advance, so the authorization stays valid. Submit it again or cancel it with `nonce advance`. Retrying after a timeout is safe, since an authorization that already landed fails on resubmission. **Do not sign a replacement until you know whether the first one ran**, or the action could run twice.
 
 ## Deadlines
 
@@ -204,7 +203,7 @@ To add a deadline, include an instruction in the execution message that fails af
 
 ## Withdraw and close
 
-`Withdraw` sends lamports from the nonce account to another account. A partial withdrawal must leave the rent-exempt minimum. Withdrawing the full balance closes the account, which is allowed only after its initialization slot so no one can recreate it to restore its first nonce.
+`WithdrawNonce` sends lamports from the nonce account to another account. A partial withdrawal must leave the rent-exempt minimum. Withdrawing the full balance closes the account, which is allowed only after its initialization slot so no one can recreate it to restore its first nonce.
 
 <Tabs groupId="programmatic-signer-client" items={["CLI", "TypeScript"]} persist defaultIndex={0}>
 <Tab value="CLI">

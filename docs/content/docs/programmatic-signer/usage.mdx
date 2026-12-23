@@ -17,7 +17,7 @@ solana config set -ud
 <Tab value="CLI">
 
 Install the [Programmatic Signer CLI](https://crates.io/crates/spl-programmatic-signer-cli) from crates.io with Rust 1.98.1 or later.
-This walkthrough also uses Solana CLI 4.5 or later to build the v1 execution message.
+This walkthrough also uses Solana CLI 4.5 or later to build the v1 message.
 
 ```sh
 cargo install --locked spl-programmatic-signer-cli
@@ -56,7 +56,7 @@ Coming soon 🚧
 
 ## Derive the programmatic signer
 
-The authority is an Ed25519 keypair. Its programmatic signer is a PDA derived from the authority's public key and has no private key of its own. Once the Ed25519 Signer program verifies the authority's signature, the PDA acts as a signer for the approved instructions.
+The authority is an Ed25519 keypair. Its programmatic signer is a PDA derived from the authority's public key and has no private key of its own. Once the Ed25519 Verifier program verifies the authority's signature, the PDA acts as a signer for the approved instructions.
 
 <Tabs groupId="programmatic-signer-client" items={["CLI", "TypeScript"]} persist defaultIndex={0}>
 <Tab value="CLI">
@@ -88,7 +88,7 @@ Deriving the address gives the PDA no control over anything yet. For SOL, fund i
 
 ## Create a nonce account
 
-Create the account and initialize it in the same transaction with the PDA as its authority. This account provides replay protection. Each authorization expects the account's current nonce value. Executor advances that value when the action runs, so the same authorization can never execute twice.
+Create the account and initialize it in the same transaction with the PDA as its authority. This account provides replay protection. Each authorization expects the account's current nonce value. Programmatic Signer advances that value when the action runs, so the same authorization can never execute twice.
 
 <Tabs groupId="programmatic-signer-client" items={["CLI", "TypeScript"]} persist defaultIndex={0}>
 <Tab value="CLI">
@@ -99,7 +99,7 @@ spl-programmatic-signer nonce create \
   --fee-payer relayer.json
 ```
 
-`--cold-authority` takes the public key of your offline Ed25519 signer. The CLI derives its programmatic signer PDA and stores that PDA as the nonce authority. `--nonce-authority` stores an address as given instead. The CLI generates a throwaway keypair for the new account unless you pass `--nonce-keypair`, fetches the rent minimum, sends `CreateAccount` and `Initialize` together, and reads the account back. The output includes the nonce account address and its first nonce value. Keep the address.
+`--cold-authority` takes the public key of your offline Ed25519 signer. The CLI derives its programmatic signer PDA and stores that PDA as the nonce authority. `--nonce-authority` stores an address as given instead. The CLI generates a throwaway keypair for the new account unless you pass `--nonce-keypair`, fetches the rent minimum, sends `CreateAccount` and `InitializeNonce` together, and reads the account back. The output includes the nonce account address and its first nonce value. Keep the address.
 
 ```sh
 NONCE_ACCOUNT=<Nonce account from the output>
@@ -124,7 +124,7 @@ Read the current value right before building an authorization. The signing machi
 spl-programmatic-signer nonce show "$NONCE_ACCOUNT"
 ```
 
-The CLI checks that the account exists, belongs to the Nonce program, and is initialized. Then it prints the account details.
+The CLI checks that the account exists, belongs to the Programmatic Signer program, and is initialized. Then it prints the account details.
 
 ```sh
 NONCE_VALUE=<Nonce from the output>
@@ -138,9 +138,9 @@ Coming soon 🚧
 </Tab>
 </Tabs>
 
-## Build the execution message
+## Build the message
 
-The execution message is a v1 message with the instructions to run. This page builds a SOL transfer as an example, but yours can hold any instructions your application needs. It lists the PDA as a required signer and carries the current nonce in its blockhash field. In this example, the PDA is also the nonce authority. A different PDA can be the nonce authority if its own authority also signs the authorization.
+Start with a v1 message that holds the instructions to run. This page builds a SOL transfer as an example, but yours can hold any instructions your application needs. It lists the PDA as a required signer and carries the current nonce in its blockhash field. In this example, the PDA is also the nonce authority. A different PDA can be the nonce authority if its own authority also signs the authorization.
 
 <Tabs groupId="programmatic-signer-client" items={["CLI", "TypeScript"]} persist defaultIndex={0}>
 <Tab value="CLI">
@@ -148,7 +148,8 @@ The execution message is a v1 message with the instructions to run. This page bu
 The Solana CLI can compile a message without sending it. Pass the nonce value as the blockhash and the PDA as both the source and the fee payer.
 
 ```sh
-solana transfer <RECIPIENT> 0.001 \
+RECIPIENT=<Address to pay>
+solana transfer "$RECIPIENT" 0.001 \
   --from "$PDA" \
   --fee-payer "$PDA" \
   --blockhash "$NONCE_VALUE" \
@@ -160,7 +161,7 @@ solana transfer <RECIPIENT> 0.001 \
 Keep the base64 value printed as `Transaction Message`:
 
 ```sh
-EXECUTION_MESSAGE=<Execution message from the output>
+MESSAGE=<Transaction Message from the output>
 ```
 
 </Tab>
@@ -173,13 +174,13 @@ Coming soon 🚧
 
 ## Simulate the action
 
-`transaction simulate` runs the execution message through `Submit` and the Message Executor. It needs no signatures, so you can check the action before anyone signs.
+`transaction simulate` runs the message through `Execute`. It needs no signatures, so you can check the action before anyone signs.
 
 <Tabs groupId="programmatic-signer-client" items={["CLI", "TypeScript"]} persist defaultIndex={0}>
 <Tab value="CLI">
 
 ```sh
-spl-programmatic-signer transaction simulate "$EXECUTION_MESSAGE" "$NONCE_ACCOUNT" \
+spl-programmatic-signer transaction simulate "$MESSAGE" "$NONCE_ACCOUNT" \
   --strip-transaction-config \
   --signing-pubkey "$AUTHORITY" \
   --fee-payer relayer.json
@@ -188,17 +189,17 @@ spl-programmatic-signer transaction simulate "$EXECUTION_MESSAGE" "$NONCE_ACCOUN
 `--signing-pubkey` adds the `(PDA of …)` label when the authority's public key isn't already in the simulated transaction, so you can identify the authority of a programmatic signer PDA without a manual lookup.
 
 ```text
-Simulation succeeded (9415 compute units, excluding authority signature verification)
+Simulation succeeded (4683 compute units, excluding authority signature verification)
 
 SOL balance changes:
-  4eyTy3ArvmhdNHyNHHynNmfoxuoyjP5oeb9xWpdn8vAz  -◎0.001000000  (PDA of DRE2gQ6RxNZtt175DB1H4ABCiFtnTY9NERGVW2VAAZwg)
-  5w9aEhwnNex4TNXvD9nsEtdE6i7pSWukJEXjbZXWuHuz  +◎0.001000000
+  DtqqLjSsp8GFQpWmnoY647zRpHT9d6bn9tbWqBZVvAuU  -◎0.001000000  (PDA of Hi9AhnKkhZmqNQgSQSekyX3PT2XbvsxpXWD6EET9pjSt)
+  FpcdrURjXwhgbTaLZsmMXo8Hoo776USJrt8XnDpaoQUt  +◎0.001000000
 
 Token balance changes:
   none
 
 Account changes:
-  5w9aEhwnNex4TNXvD9nsEtdE6i7pSWukJEXjbZXWuHuz  created, owner 11111111111111111111111111111111, 0 bytes
+  FpcdrURjXwhgbTaLZsmMXo8Hoo776USJrt8XnDpaoQUt  created, owner 11111111111111111111111111111111, 0 bytes
 
 Authority changes:
   none
@@ -215,18 +216,18 @@ Coming soon 🚧
 
 ## Review and sign
 
-The authorization message is what the authorities sign. It names the executor program that will run your execution message and the nonce account used for replay protection. Your signature covers all of it, including every byte of the execution message.
+The execution message is what the authorities sign. It is your message plus a `ConsumeNonce` instruction that names the nonce account used for replay protection. Your signature covers every byte of it.
 
 You can review and sign entirely offline.
 
 <Tabs groupId="programmatic-signer-client" items={["CLI", "TypeScript"]} persist defaultIndex={0}>
 <Tab value="CLI">
 
-`transaction sign` builds the authorization message from the execution message and signs it. It makes no RPC calls.
+`transaction sign` builds the execution message from your message and signs it. It makes no RPC calls.
 
 ```sh
 spl-programmatic-signer transaction sign \
-  --execution-message "$EXECUTION_MESSAGE" \
+  --message "$MESSAGE" \
   --strip-transaction-config \
   --nonce-account "$NONCE_ACCOUNT" \
   --nonce-hash "$NONCE_VALUE" \
@@ -235,15 +236,15 @@ spl-programmatic-signer transaction sign \
   --signer authority.json
 ```
 
-| Flag                | Meaning                                                                                                                                  |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `--execution-message` | The base64 v1 execution message                                                                                                             |
-| `--nonce-account`   | The Nonce program account that protects the action                                                                                       |
-| `--nonce-hash`      | The expected nonce value. Replaces the execution message's blockhash field                                                               |
-| `--nonce-authority` | The address stored in that nonce account, normally the PDA                                                                               |
-| `--authority`       | Repeat for every key whose PDA needs signer privilege                                                                                    |
-| `--signer`          | Which key signs: a keypair file, `usb://ledger`, `prompt://`, or `ASK`. Repeat for several local keys. Each must appear in `--authority`. |
-| `--strip-transaction-config` | Clear compute budget and other config fields from the execution message instead of rejecting it |
+| Flag                         | Meaning                                                                                                                                   |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `--message`                  | The base64 v1 message with the instructions to run                                                                                        |
+| `--nonce-account`            | The nonce account that protects the action                                                                                                |
+| `--nonce-hash`               | The expected nonce value. Replaces the message's blockhash field                                                                          |
+| `--nonce-authority`          | The address stored in that nonce account, normally the PDA                                                                                |
+| `--authority`                | Repeat for every key whose PDA needs signer privilege                                                                                     |
+| `--signer`                   | Which key signs: a keypair file, `usb://ledger`, `prompt://`, or `ASK`. Repeat for several local keys. Each must appear in `--authority`. |
+| `--strip-transaction-config` | Clear compute budget and other config fields from the message instead of rejecting it                                                     |
 
 ### What the review shows
 
@@ -251,42 +252,37 @@ Before signing, the CLI prints a review of what you are about to sign. Here it i
 
 ```text
 === Signing ===
-Authorization message hash: 75gjkyExPwF2i4P3Dj1FoDrdfDxKdLnK2FLs5C1sCVB3
-Execution message hash: 2WHZLevh7iGEK593rXnXRSEpYb7EvejFUcAjyRfa7f1N
+Execution message hash: 536MHX6zovGPh2iN3jeEb8tNiJgBhM9nTJNG2TK4dGcx
 PDA promotion authorities:
-  DRE2gQ6RxNZtt175DB1H4ABCiFtnTY9NERGVW2VAAZwg (derived signer: 4eyTy3ArvmhdNHyNHHynNmfoxuoyjP5oeb9xWpdn8vAz)
+  Hi9AhnKkhZmqNQgSQSekyX3PT2XbvsxpXWD6EET9pjSt (derived signer: DtqqLjSsp8GFQpWmnoY647zRpHT9d6bn9tbWqBZVvAuU)
 
 === Replay protection ===
-SPL nonce account address: C2kRQSqLD2m1UHBr8xwKs7SPuyLJVo4GcGbjiKrDd3gT
-Nonce authority: 4eyTy3ArvmhdNHyNHHynNmfoxuoyjP5oeb9xWpdn8vAz
-Expected nonce value (execution message's recent blockhash): C3QNdWqr8N6RLrQkiqi6gntS1T1tAhNckSAUAkhdHr5X
-Next nonce value (after this message executes): 5RDZbe7pzEjFfJZtAbNFBY9vU4pX7oDeJmfxvjaEW9aT
+Nonce account address: BKRdq8u1jeGmSusdpYGQNsjyb73whY2thS12fYGZde9v
+Nonce authority: DtqqLjSsp8GFQpWmnoY647zRpHT9d6bn9tbWqBZVvAuU
+Expected nonce value (execution message's recent blockhash): GRZvnWVZZ6e5qqKE1uL72TqPpCsMm3ZqcZdtDkCnBZ1x
+Next nonce value (after this message executes): EzqNZwLeLwgQBmxpNQcrijGK4jU7Ny57XXuE7WZGG4R
 
-=== Authorization message ===
-Your signatures authorize this Execute call, including its accounts, permissions,
-and the execution message.
+=== Execution message ===
+Your signatures authorize this message, including its accounts, permissions,
+and instructions (instruction 0 consumes the nonce, and the rest run via CPI).
 
-v1 message:
-[...]
-
-=== Execution message (what the executor program invokes via CPI) ===
 v1 message:
 [...]
       "parsed": {
         "info": {
-          "destination": "5w9aEhwnNex4TNXvD9nsEtdE6i7pSWukJEXjbZXWuHuz",
+          "destination": "FpcdrURjXwhgbTaLZsmMXo8Hoo776USJrt8XnDpaoQUt",
           "lamports": 1000000,
-          "source": "4eyTy3ArvmhdNHyNHHynNmfoxuoyjP5oeb9xWpdn8vAz"
+          "source": "DtqqLjSsp8GFQpWmnoY647zRpHT9d6bn9tbWqBZVvAuU"
         },
         "type": "transfer"
       },
 [...]
 
-Signing returns addresses, signatures, forwarded signers, the consumed and next nonce values, message hashes, a timestamp, and the base64 authorization message. Nothing is submitted.
-Sign this message for DRE2gQ6RxNZtt175DB1H4ABCiFtnTY9NERGVW2VAAZwg? [y/N]
+Signing returns addresses, signatures, forwarded signers, the consumed and next nonce values, the message hash, a timestamp, and the base64 execution message. Nothing is submitted.
+Sign this message for Hi9AhnKkhZmqNQgSQSekyX3PT2XbvsxpXWD6EET9pjSt? [y/N]
 ```
 
-Review every line carefully before you press `y`, since your signature approves exactly what the review shows. The command then prints each address and signature, followed by the base64 authorization message. Nothing is submitted.
+Review every line carefully before you press `y`, since your signature approves exactly what the review shows. The command then prints each address and signature, followed by the base64 execution message. Nothing is submitted.
 
 ```text
 Address: <authority address>
@@ -296,8 +292,8 @@ Consumed nonce value: <current nonce>
 Next nonce value (after execution): <next nonce>
 [...]
 
-Authorization message (base64):
-<base64 authorization message>
+Execution message (base64):
+<base64 execution message>
 ```
 
 Pass this output to the relayer.
@@ -312,13 +308,13 @@ Coming soon 🚧
 
 ## Relay
 
-The relayer sends the authorization in a relay transaction. It puts the authorization message and signatures into a `Submit` instruction, adds a fresh blockhash, and signs as the fee payer. The authority does not sign the relay transaction, so it can stay offline.
+The relayer sends the authorization in a relay transaction. It puts the execution message and signatures into an `Execute` instruction, adds a fresh blockhash, and signs as the fee payer. The authority does not sign the relay transaction, so it can stay offline.
 
 <Tabs groupId="programmatic-signer-client" items={["CLI", "TypeScript"]} persist defaultIndex={0}>
 <Tab value="CLI">
 
 ```sh
-AUTHORIZATION_MESSAGE=<Authorization message from the output>
+EXECUTION_MESSAGE=<Execution message from the output>
 SIGNATURE=<Signature from the output>
 ```
 
@@ -326,26 +322,26 @@ Check the complete relay transaction first. `--dry-run` simulates it with the re
 
 ```sh
 spl-programmatic-signer transaction submit \
-  --authorization-message "$AUTHORIZATION_MESSAGE" \
-  --signer "$AUTHORITY=$SIGNATURE" \
+  --execution-message "$EXECUTION_MESSAGE" \
+  --signature "$AUTHORITY=$SIGNATURE" \
   --fee-payer relayer.json \
   --dry-run
 ```
 
 ```text
-Simulation succeeded (54379 compute units)
+Simulation succeeded (10296 compute units)
 Fee: ◎0.000005000
 
 SOL balance changes:
-  ottvxCwqvBwNuMkBgmqz2HU16BhyfpZVwAxvWrzxGg6  -◎0.000005000
-  4eyTy3ArvmhdNHyNHHynNmfoxuoyjP5oeb9xWpdn8vAz  -◎0.001000000  (PDA of DRE2gQ6RxNZtt175DB1H4ABCiFtnTY9NERGVW2VAAZwg)
-  5w9aEhwnNex4TNXvD9nsEtdE6i7pSWukJEXjbZXWuHuz  +◎0.001000000
+  9P2AeeWMTynKiWxmPtwpjVNzGFsottHGvA6gv5Hrw4TH  -◎0.000005000
+  DtqqLjSsp8GFQpWmnoY647zRpHT9d6bn9tbWqBZVvAuU  -◎0.001000000  (PDA of Hi9AhnKkhZmqNQgSQSekyX3PT2XbvsxpXWD6EET9pjSt)
+  FpcdrURjXwhgbTaLZsmMXo8Hoo776USJrt8XnDpaoQUt  +◎0.001000000
 
 Token balance changes:
   none
 
 Account changes:
-  5w9aEhwnNex4TNXvD9nsEtdE6i7pSWukJEXjbZXWuHuz  created, owner 11111111111111111111111111111111, 0 bytes
+  FpcdrURjXwhgbTaLZsmMXo8Hoo776USJrt8XnDpaoQUt  created, owner 11111111111111111111111111111111, 0 bytes
 
 Authority changes:
   none
@@ -355,8 +351,8 @@ Then submit. The CLI checks that the nonce account still holds the expected valu
 
 ```sh
 spl-programmatic-signer transaction submit \
-  --authorization-message "$AUTHORIZATION_MESSAGE" \
-  --signer "$AUTHORITY=$SIGNATURE" \
+  --execution-message "$EXECUTION_MESSAGE" \
+  --signature "$AUTHORITY=$SIGNATURE" \
   --fee-payer relayer.json
 ```
 
@@ -379,7 +375,7 @@ spl-programmatic-signer nonce show "$NONCE_ACCOUNT"
 The recipient holds 0.001 SOL, the PDA holds 0.009 SOL, and the nonce account now holds the next nonce value printed when signing. Submitting the same authorization again fails because the nonce it expects is gone.
 
 ```text
-Error: authorization message uses nonce value C3QNdWqr8N6RLrQkiqi6gntS1T1tAhNckSAUAkhdHr5X, but nonce account C2kRQSqLD2m1UHBr8xwKs7SPuyLJVo4GcGbjiKrDd3gT currently has 5RDZbe7pzEjFfJZtAbNFBY9vU4pX7oDeJmfxvjaEW9aT
+Error: execution message uses nonce value GRZvnWVZZ6e5qqKE1uL72TqPpCsMm3ZqcZdtDkCnBZ1x, but nonce account BKRdq8u1jeGmSusdpYGQNsjyb73whY2thS12fYGZde9v currently has EzqNZwLeLwgQBmxpNQcrijGK4jU7Ny57XXuE7WZGG4R
 ```
 
 If a relay transaction fails, the whole action rolls back, including the nonce advance. The authorization can still be submitted later.

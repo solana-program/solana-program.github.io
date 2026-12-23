@@ -1,0 +1,53 @@
+---
+title: Verifiers
+description: How signature schemes plug in and what a verifier must do.
+---
+
+A verifier is a program that checks signatures for one signature scheme. Programmatic Signer calls it once for each authority signature. If the verifier rejects the signature, the whole transaction fails.
+
+Verifiers are separate programs so that a new scheme does not change Programmatic Signer. Execution messages, nonce accounts, and the relay work the same way for every scheme. Authorities that use different schemes can approve the same message.
+
+## Available verifiers
+
+| Scheme    | Authority address                     | Signature   | Status                                                                                    |
+| --------- | ------------------------------------- | ----------- | ----------------------------------------------------------------------------------------- |
+| Ed25519   | The public key                        | 64 bytes    | [Deployed on Devnet](/docs/programmatic-signer#deployments)                               |
+| ML-DSA-44 | An account that stores the public key | 2,420 bytes | [In review](https://github.com/solana-program/programmatic-signer/pull/208), not deployed |
+
+The CLI supports Ed25519 today.
+
+## A verifier only controls its own PDAs
+
+The verifier's program ID is one of the [seeds](/docs/programmatic-signer/architecture#pda-derivation) of every programmatic signer PDA. A signature it accepts can only unlock PDAs derived under that ID. There is no list of approved verifiers, because a faulty or malicious one cannot reach PDAs that belong to another.
+
+This also means the same key has a different PDA under each verifier. Switching schemes means moving your assets to a new PDA.
+
+## ML-DSA-44
+
+ML-DSA-44 is a [NIST standard](https://csrc.nist.gov/pubs/fips/204/final) signature scheme designed to resist quantum computers. Its public key is 1,312 bytes, too large to be a Solana address.
+
+Instead, the verifier stores the key in an identity account whose address is derived from the key's hash. That address is the authority. The key is registered once and anyone can pay for it.
+
+The authority signs the same execution message bytes as an Ed25519 authority. It must use pure ML-DSA with the context string `spl-programmatic-signer`. Any other signature is rejected.
+
+The signature takes up more than half of a 4,096-byte v1 transaction, so only one fits and there is less room for instructions. The design may still change before it is deployed.
+
+## Write your own
+
+Every verifier implements the `Verify` instruction. It can add others, such as key registration. The [`spl-programmatic-signer-verifier-interface`](https://crates.io/crates/spl-programmatic-signer-verifier-interface) crate defines the encoding of `Verify`.
+
+| Part          | Contents                                                                                                      |
+| ------------- | ------------------------------------------------------------------------------------------------------------- |
+| Data          | An 8-byte discriminator, then the signature and the execution message, each with a little-endian `u16` length |
+| First account | The authority, read-only and never a signer                                                                   |
+| More accounts | Reserved. `Execute` passes only the authority today                                                           |
+
+It must follow these rules:
+
+- Succeed only if the signature is the authority's signature over those exact message bytes.
+- Tie the public key to the authority's address. The address can be the key itself or commit to it through a hash.
+- If the key comes from an account, check that the verifier owns the account, that it belongs to the authority, and that its data is complete.
+- Accept extra accounts and ignore any it does not use. A future `Execute` may pass accounts the relayer chose, so check any it does use.
+- Write nothing.
+
+The [Ed25519 verifier](https://github.com/solana-program/programmatic-signer/blob/b270c1136d299241bd6f6ebb90b0bbfc0f0f7a30/verifiers/ed25519/src/lib.rs) is a small working example.

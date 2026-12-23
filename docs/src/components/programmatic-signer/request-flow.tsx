@@ -27,26 +27,20 @@ export function RequestFlowDiagram() {
         Signs and pays for the relay transaction that carries the authorization.
       </WalletCard>
       <FlowArrow>
-        <code>Submit(signatures, authorization message)</code>
+        <code>Execute(signatures, execution message)</code>
       </FlowArrow>
-      <Card title="Ed25519 Signer" tone="teal">
-        Verifies every signature and gives each authority&apos;s PDA signer
-        privilege.
-      </Card>
-      <FlowArrow>
-        CPI <code>Execute(execution message)</code> + PDA signer
-      </FlowArrow>
-      <Card title="Message Executor" tone="amber">
-        Checks the execution message against the stored nonce, then advances the
-        nonce and invokes each instruction in order.
+      <Card title="Programmatic Signer" tone="teal">
+        Checks the execution message against the stored nonce, has every
+        signature verified, then advances the nonce and invokes each instruction
+        in order.
       </Card>
       <div className="grid grid-cols-2 gap-x-3 sm:gap-x-4">
         <div>
           <FlowArrow>
-            1. CPI <code>Advance</code>
+            1. CPI <code>Verify</code>
           </FlowArrow>
-          <Card title="Nonce program" tone="violet">
-            Advances the nonce so the authorization cannot run twice.
+          <Card title="Verifier" tone="violet">
+            Checks one authority&apos;s signature over the execution message.
           </Card>
         </div>
         <div>

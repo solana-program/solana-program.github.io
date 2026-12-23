@@ -6,22 +6,17 @@ description: The role of each program, why they are kept separate, and how a req
 import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 import { RequestFlowDiagram } from '@/components/programmatic-signer/request-flow';
 
-A programmatic signer lets you approve an action with an Ed25519 keypair without signing the transaction that submits it. You sign an authorization message off chain. A relayer sends it with your signature to the Ed25519 Signer program, which checks the signature and gives your programmatic signer PDA signer privilege for the approved call.
+A programmatic signer lets you approve an action with an Ed25519 keypair without signing the transaction that submits it. You sign an execution message off chain. A relayer sends it with your signature to the Programmatic Signer program, which has the signature checked and gives your programmatic signer PDA signer privilege for the approved instructions.
 
 ## Program roles
 
-| Program                 | Responsibility                                                                                                                                                                                  | State                                                                                |
-|-------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------|
-| Ed25519 Signer          | Checks every authorization signature, the executor instruction, and its accounts, then gives the matching PDAs signer privilege for one CPI                                                     | None. It stores no authorizations and no nonces                                      |
-| Message Executor      | Checks the execution message and the nonce, advances the nonce, then invokes each application instruction in order                                                                              | None of its own. It reads and advances a Nonce program account                       |
-| Nonce                   | Initializes nonce accounts, advances their values, and lets their authorities withdraw funds or close them. This is not related to the System program's durable nonces (soon to be deprecated). | One 72-byte account per nonce, holding the value, authority, and initialization slot |
-| Application program     | Applies its own rules to the instructions, accounts, and signer privileges it receives                                                                                                          | Whatever the application defines                                                     |
+| Program             | Responsibility                                                                                                                                          | State                                                                                |
+|---------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------|
+| Programmatic Signer | Checks the execution message and its nonce, calls a verifier for each signature, advances the nonce, then invokes each application instruction in order | One 73-byte account per nonce, holding the value, authority, and initialization slot |
+| Verifier            | Checks one authority's signature over the execution message                                                                                             | None for Ed25519. Other schemes may store public keys                                |
+| Application program | Applies its own rules to the instructions, accounts, and signer privileges it receives                                                                  | Whatever the application defines                                                     |
 
-Each program does one job. Ed25519 Signer never parses application instructions, the executor never verifies a signature, and the Nonce program never knows what its value protects. Each can be audited and frozen on its own. See [Security and upgrades](/docs/programmatic-signer/security) for the tradeoffs of freezing.
-
-The pieces are also interchangeable. Executor and the Nonce program accept calls from any program, so a signer program for another signature scheme, such as a quantum-resistant one, could reuse both. An executor for a message format that does not exist yet could reuse the Nonce program the same way.
-
-Ed25519 Signer calls only the executors on its built-in allow list, since it relies on them to consume a nonce before its PDAs act. Supporting a new executor means adding it to that list in a program upgrade. [Allow list source](https://github.com/solana-program/ed25519-programmatic-signer/blob/825ab23b00c9c014b4a0de96e4cb4e5e2e12def4/signer/program/src/executor_policy.rs).
+Programmatic Signer never checks a signature itself. It calls the [verifier](/docs/programmatic-signer/verifiers) for that signature scheme, so a new scheme needs no change to Programmatic Signer.
 
 ## Request flow
 
@@ -29,7 +24,15 @@ Ed25519 Signer calls only the executors on its built-in allow list, since it rel
 
 ## PDA derivation
 
-The programmatic signer PDA is derived under the Ed25519 Signer program from the seed `programmatic-signer` and the authority's 32 raw public key bytes. There is no registration step. [Derivation source](https://github.com/solana-program/ed25519-programmatic-signer/blob/825ab23b00c9c014b4a0de96e4cb4e5e2e12def4/signer/interface/src/pda.rs).
+The programmatic signer PDA is derived under the Programmatic Signer program from three seeds. There is no registration step for an Ed25519 key. [Derivation source](https://github.com/solana-program/programmatic-signer/blob/b270c1136d299241bd6f6ebb90b0bbfc0f0f7a30/interface/src/pda.rs).
+
+| Seed                  | Value                                                     |
+| --------------------- | --------------------------------------------------------- |
+| `programmatic-signer` | Plain UTF-8 text                                          |
+| Verifier program ID   | 32 bytes                                                  |
+| Authority address     | 32 bytes. For Ed25519, this is the authority's public key |
+
+Including the verifier means a signature it accepts can only unlock PDAs derived under its own program ID. Another verifier cannot sign for your PDA, even a malicious one that accepts every signature.
 
 <Tabs groupId="programmatic-signer-client" items={["CLI", "TypeScript"]} persist defaultIndex={0}>
 <Tab value="CLI">
@@ -38,7 +41,7 @@ The programmatic signer PDA is derived under the Ed25519 Signer program from the
 spl-programmatic-signer address GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB
 ```
 
-It prints `DPtajHyTTrmEHk3MnyfWVCypdEdyjk1ESbK7UxbaxXqw`.
+It prints `34v4e97groRtiaZcRfe2WSXZTHxCdGVNMRxK87KQHYBL`.
 
 </Tab>
 <Tab value="TypeScript">

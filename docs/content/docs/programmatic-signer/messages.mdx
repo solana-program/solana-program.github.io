@@ -1,68 +1,75 @@
 ---
 title: Messages
-description: The three message layers and what you sign.
+description: The two message layers and what you sign.
 ---
 
 import { MessageLayersDiagram } from '@/components/programmatic-signer/message-layers';
 
-An action is carried in three nested layers. The execution message says what to do. The authorization message wraps it with the executor and nonce account it will use. Once the authorities sign it, the message and its signatures together form an authorization. The relay transaction carries that authorization onto the network.
+An action is carried in two nested layers. The execution message says what to do and which nonce account it will use. Once the authorities sign it, the message and its signatures together form an authorization. The relay transaction carries that authorization onto the network.
 
 <MessageLayersDiagram />
 
-## The three layers
+## The two layers
 
-| Layer                 | Purpose                                                                           | Signed by                      | Blockhash field                     |
-|-----------------------|-----------------------------------------------------------------------------------|--------------------------------|-------------------------------------|
-| Execution message     | Holds the application instructions to run                                         | Nobody                         | The expected nonce value            |
-| Authorization message | Wraps the execution message in one `Execute` call and binds it to a nonce account | Every required authority       | Ignored. CLI sets it to zero bytes. |
-| Relay transaction     | Carries the authorization on chain and pays the fee                               | The relayer and any co-signers | A recent blockhash                  |
+| Layer             | Purpose                                                               | Signed by                      | Blockhash field          |
+|-------------------|-----------------------------------------------------------------------|--------------------------------|--------------------------|
+| Execution message | Names the nonce account and holds the application instructions to run | Every required authority       | The expected nonce value |
+| Relay transaction | Carries the authorization on chain and pays the fee                   | The relayer and any co-signers | A recent blockhash       |
 
-## Wire encoding
+## The execution message
 
-The authorization message is a [v1 message](https://github.com/solana-foundation/solana-improvement-documents/pull/385), serialized with the `0x81` version prefix.
+The execution message is a [v1 message](https://github.com/solana-foundation/solana-improvement-documents/pull/385), serialized with the `0x81` version prefix. Programmatic Signer adds a few rules. [Validation source](https://github.com/solana-program/programmatic-signer/blob/b270c1136d299241bd6f6ebb90b0bbfc0f0f7a30/interface/src/message/mod.rs).
+
+- The first instruction is `ConsumeNonce`, which names the nonce authority and the nonce account. It is a marker and is never invoked.
+- The blockhash field holds the expected nonce value.
+- The transaction config is empty. Compute limits and priority fees belong to the relay transaction.
+- Later instructions can call Programmatic Signer only to initialize, withdraw from, or close a nonce account.
+
+`transaction sign` takes a message with only your own instructions, then adds `ConsumeNonce` and the nonce value for you.
+
+Privileges are set per account for the whole message. If the PDA signs for one instruction, every instruction that lists the PDA receives it as a signer. **Do not combine instructions you trust with ones you do not.**
 
 ## What the signatures cover
 
-Ed25519 Signer checks each authority signature against the serialized authorization message, with signature `i` checked against the key at index `i`. Each signature covers those exact bytes, not a serialized transaction, a signature count prefix, or the base64 text. Because the account keys are part of those bytes, **a relayer cannot swap in different accounts**. Signer rejects any `Submit` account that differs from the signed key at the same index.
+Every authority signs the same serialized execution message, not a serialized transaction or the base64 text. Those bytes include the Programmatic Signer program ID, the nonce account, the nonce value, and every account and instruction. **A relayer cannot swap in different accounts** or use the signature against another nonce account or program.
 
-The execution message has no signatures at all. Its header requests signer privileges, which the programs supply as they call one another. For each verified authority, Signer promotes the matching PDA wherever the executor instruction references it.
+The message does not list the verifier. Your PDA's address is [derived from it](/docs/programmatic-signer/architecture#pda-derivation) instead, so each signing authority's PDA must be a signer in the execution message.
 
 ## Collect signatures from several authorities
 
-One authorization message can require several Ed25519 authorities. Every one of them signs the same bytes. Their signatures go into `Submit` in the order the authorities appear at the front of the account list. Every listed authority must sign. They can sign at different times and in any order. Adding one signature leaves the others valid.
+One execution message can require several authorities. Every one of them signs the same bytes. Every listed authority must sign. They can sign at different times and in any order. Adding one signature leaves the others valid.
 
-Changing the set of authorities changes the message and voids every signature collected so far. See [Several signing authorities](/docs/programmatic-signer/signing#several-signing-authorities) for the CLI steps.
+Changing the set of authorities changes the message and voids every signature collected so far. A v1 message has at most 12 signers. Each authority uses two of them, one for its address and one for its PDA. See [Several signing authorities](/docs/programmatic-signer/signing#several-signing-authorities) for the CLI steps.
 
-## Three blockhash fields, three meanings
+## Two blockhash fields, two meanings
 
-In the execution message, the blockhash field holds the expected nonce value. Executor compares it to the stored value and does not care whether it looks like a recent blockhash.
+In the execution message, the blockhash field holds the expected nonce value. `Execute` compares it to the stored value and does not care whether it looks like a recent blockhash.
 
-In the authorization message, the programs ignore the field.
+In the relay transaction, the blockhash is a recent one and sets the transaction's lifetime. When it expires, the relayer must fetch a new one and sign the relay again, along with any co-signers. The authorization stays as it is.
 
-In the relay transaction, the blockhash is a recent one and sets the transaction's lifetime. When it expires, the relayer must fetch a new one and sign the relay again. The authorization stays as it is.
-
-None of these fields gives an authorization a deadline. It stays valid until its nonce advances, so any deadline has to be enforced by an instruction in the execution message.
+Neither field gives an authorization a deadline. It stays valid until its nonce advances, so any deadline has to be enforced by an instruction in the execution message.
 
 ## What a relayer can change
 
-| Field or choice                                                                  | Without a new authorization? |
-| -------------------------------------------------------------------------------- | ---------------------------- |
-| Relay fee payer, blockhash, and signatures                                       | Yes                          |
-| Other instructions before or after `Submit`, such as compute budget              | Yes                          |
-| Anything in the authorization message, including the execution message inside it | No                           |
+| Field or choice                                                      | Without a new authorization? |
+| -------------------------------------------------------------------- | ---------------------------- |
+| Relay fee payer, blockhash, and signatures                           | Yes                          |
+| Other instructions before or after `Execute`, such as compute budget | Yes                          |
+| Anything in the execution message                                    | No                           |
+
+**Anyone who has an authorization can relay it**, unless it also needs one of the co-signers below. A co-signer's signature covers the whole relay transaction, so they should check every instruction in it, not only the execution message.
 
 ## Additional transaction signers
 
 Some applications need an ordinary keypair to sign alongside the PDA. For the application to see that key as a signer:
 
 1. The execution message lists it as a required signer.
-2. The authorization message lists it as a required signer.
-3. It signs the relay transaction.
+2. It signs the relay transaction.
 
 The CLI calls this key a forwarded signer. See [Forwarded signers](/docs/programmatic-signer/signing#forwarded-signers).
 
 ## Require the relayer's signature
 
-An authority can sign an authorization that also requires a signature from a specific wallet, usually the intended fee payer. That wallet can sign the outer relay transaction without signing the authorization separately.
+An authority can sign an authorization that also requires a signature from a specific wallet, usually the intended fee payer. That wallet must sign the relay transaction.
 
-The wallet can instead sign the authorization message. The CLI calls it a required relay signer. See [Required relay signers](/docs/programmatic-signer/signing#required-relay-signers).
+The CLI calls it a required relay signer. See [Required relay signers](/docs/programmatic-signer/signing#required-relay-signers).

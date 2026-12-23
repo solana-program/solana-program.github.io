@@ -59,7 +59,7 @@ export function MessageLayersDiagram() {
         tone="gray"
         tags={['Signed by the relayer', 'Blockhash: recent']}
       >
-        <InstructionFrame label="Submit instruction">
+        <InstructionFrame label="Execute instruction">
           <div className="grid gap-2">
             <div className="flex items-center justify-between gap-3 rounded-lg border border-neutral-400 bg-fd-background px-3 py-2 text-sm font-medium text-fd-foreground dark:border-neutral-600">
               <span>Authority signatures</span>
@@ -68,32 +68,31 @@ export function MessageLayersDiagram() {
               </span>
             </div>
             <MessageCard
-              title="Authorization message"
+              title="Execution message"
               tone="teal"
-              tags={['v1', 'Signed by the authorities']}
+              tags={['v1', 'Signed by the authorities', 'Blockhash: nonce']}
             >
-              <InstructionFrame label="Execute instruction">
-                <MessageCard
-                  title="Execution message"
-                  tone="amber"
-                  tags={['v1', 'Blockhash: nonce']}
+              <div className="grid gap-2">
+                <div
+                  className={`rounded-xl border px-3 py-2 text-sm ${cardTones.violet}`}
                 >
-                  <CardStack>
-                    <div
-                      className={`rounded-xl border px-3 py-2 text-sm ${cardTones.gray}`}
-                    >
-                      Application instructions
-                    </div>
-                  </CardStack>
-                </MessageCard>
-              </InstructionFrame>
+                  <code>ConsumeNonce</code> instruction
+                </div>
+                <CardStack>
+                  <div
+                    className={`rounded-xl border px-3 py-2 text-sm ${cardTones.gray}`}
+                  >
+                    Application instructions
+                  </div>
+                </CardStack>
+              </div>
             </MessageCard>
           </div>
         </InstructionFrame>
       </MessageCard>
       <figcaption className="mt-4 text-sm/6 text-fd-foreground/80">
-        The authority signatures sit beside the authorization message in Submit
-        and cover every byte of it, including the execution message.
+        The authority signatures sit beside the execution message in Execute and
+        cover every byte of it.
       </figcaption>
     </figure>
   );
