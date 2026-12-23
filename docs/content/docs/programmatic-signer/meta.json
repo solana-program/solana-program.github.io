@@ -7,6 +7,7 @@
     "architecture",
     "messages",
     "nonce-accounts",
+    "verifiers",
     "security"
   ]
 }

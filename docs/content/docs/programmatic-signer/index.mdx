@@ -9,15 +9,17 @@ Solana transactions must be processed before their recent blockhash expires. Thi
 
 **Programmatic Signer** exists to address this using program verified, long-lived authorizations:
 
-- An authority signs an authorization message off chain
+- An authority signs an execution message off chain
 - A relayer submits it later and pays the fee
-- The ed25519 signature is verified in program and the authority's PDA is granted signer privilege
+- A verifier program checks the signature and the authority's PDA is granted signer privilege
 - A nonce is advanced to prevent replays
 - The approved instructions are invoked via CPI
 
 This works because the authority signs a message that the program checks, so nothing expires with a blockhash. The program then acts through a PDA derived from the authority's key. That PDA holds the funds and serves as the authority for token, stake, and other accounts.
 
-This offers an alternative to _Durable Nonces_, whose removal is proposed in [SIMD-0723](https://github.com/solana-foundation/solana-improvement-documents/pull/723).
+Each signature scheme has its own [verifier program](/docs/programmatic-signer/verifiers). Ed25519 works today. A verifier for the post-quantum scheme ML-DSA-44 is in review.
+
+This offers an alternative to _Durable Nonces_, which are planned for removal in [SIMD-0723](https://github.com/solana-foundation/solana-improvement-documents/pull/723).
 
 ## Deployments
 
@@ -29,9 +31,8 @@ Mainnet deployment is pending audits and remediation, which may change the progr
 
 | Program                 | Address                                        |
 |-------------------------|------------------------------------------------|
-| Ed25519 Signer          | `EdSigVfK1DkeMrjFNDMjwfQaJPhPTtX7jW8uPv3oKEgN` |
-| Message Executor        | `ExecxgyHYsAXB4c5dZodV1zJZ9hqfsDCYkRDRATrpkFR` |
-| Nonce                   | `Noncediea1fH12usShuQAz28UhgAeuE5Maf32LsMUQB`  |
+| Programmatic Signer     | `PgSigCFDRvhwqYKf7zxFeyKX3uk3u3Q8wPifH3HqQFJ`  |
+| Ed25519 Verifier        | `Ed2551919x5ABczVoRKdw3VBzC1N6mnkgxgQWCcheMS6` |
 
 Currently deployed to **Devnet**.
 
@@ -44,4 +45,4 @@ Currently deployed to **Devnet**.
 
 ## Source
 
-The programs, clients, and CLI are open source at [<GitHubIcon />solana-program/ed25519-programmatic-signer](https://github.com/solana-program/ed25519-programmatic-signer). To report a bug or suggest a change, [open an issue](https://github.com/solana-program/ed25519-programmatic-signer/issues).
+The programs, clients, and CLI are open source at [<GitHubIcon />solana-program/programmatic-signer](https://github.com/solana-program/programmatic-signer). To report a bug or suggest a change, [open an issue](https://github.com/solana-program/programmatic-signer/issues).
