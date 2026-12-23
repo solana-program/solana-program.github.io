@@ -193,7 +193,9 @@ The cancellation and the original authorization compete for the same nonce. Whic
 
 ## Failure and retry
 
-A failed relay transaction rolls back the nonce advance, so the authorization stays valid. Submit it again or cancel it with `nonce advance`. Retrying after a timeout is safe, since an authorization that already landed fails on resubmission. **Do not sign a replacement until you know whether the first one ran**, or the action could run twice.
+A failed relay transaction rolls back the nonce advance, so the authorization stays valid. Submit it again or cancel it with `nonce advance`. Retrying after a timeout is safe, since an authorization that already landed fails on resubmission.
+
+Sign any replacement against the same nonce value as the original, so only one of them can run.
 
 ## Deadlines
 
