@@ -46,7 +46,18 @@ It prints `34v4e97groRtiaZcRfe2WSXZTHxCdGVNMRxK87KQHYBL`.
 </Tab>
 <Tab value="TypeScript">
 
-Coming soon 🚧
+```ts
+import { address } from '@solana/kit';
+import {
+  ED25519_VERIFIER_PROGRAM_ADDRESS,
+  findProgrammaticSignerPda,
+} from '@solana-program/programmatic-signer';
+
+const [pda] = await findProgrammaticSignerPda({
+  verifier: ED25519_VERIFIER_PROGRAM_ADDRESS,
+  authority: address('GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB'),
+});
+```
 
 </Tab>
 </Tabs>
